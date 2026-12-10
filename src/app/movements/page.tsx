@@ -111,6 +111,9 @@ export default function MovementsPage() {
           <option value="RETURN_DEFECTIVE">مرتجع تالف (RETURN_DEFECTIVE)</option>
           <option value="PICKING_DEFECT">معيب تحضير (PICKING_DEFECT)</option>
           <option value="PHYSICAL_AUDIT">جرد فعلي (PHYSICAL_AUDIT)</option>
+          <option value="MANUAL_ADJUSTMENT">تسوية يدوية (MANUAL_ADJUSTMENT)</option>
+          <option value="INITIAL_STOCK">رصيد افتتاحي (INITIAL_STOCK)</option>
+          <option value="SKU_RENAME">تعديل كود SKU (SKU_RENAME)</option>
           <option value="BUNDLE_ASSEMBLE">تجميع طقم</option>
           <option value="BUNDLE_DISASSEMBLE">فك طقم</option>
           <option value="REPAIR_IN">دخول ورشة</option>
@@ -153,6 +156,9 @@ export default function MovementsPage() {
                   else if (m.type === "RETURN_DEFECTIVE") badge = { text: "مرتجع تالف", bg: "bg-amber-100 text-amber-800" };
                   else if (m.type === "PICKING_DEFECT") badge = { text: "معيب تحضير", bg: "bg-rose-100 text-rose-800" };
                   else if (m.type === "PHYSICAL_AUDIT") badge = { text: "جرد فعلي", bg: "bg-purple-100 text-purple-800" };
+                  else if (m.type === "MANUAL_ADJUSTMENT") badge = { text: "تسوية يدوية", bg: "bg-slate-200 text-slate-800" };
+                  else if (m.type === "INITIAL_STOCK") badge = { text: "رصيد افتتاحي", bg: "bg-teal-100 text-teal-800" };
+                  else if (m.type === "SKU_RENAME") badge = { text: "تعديل SKU", bg: "bg-cyan-100 text-cyan-800" };
                   else if (m.type === "BUNDLE_ASSEMBLE") badge = { text: "تجميع طقم", bg: "bg-indigo-100 text-indigo-800" };
                   else if (m.type === "BUNDLE_DISASSEMBLE") badge = { text: "فك طقم", bg: "bg-indigo-100 text-indigo-800" };
                   else if (m.type === "REPAIR_IN") badge = { text: "دخول ورشة", bg: "bg-amber-100 text-amber-800" };

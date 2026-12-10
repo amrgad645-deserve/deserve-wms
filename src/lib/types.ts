@@ -22,7 +22,7 @@ export interface Movement {
   color: string;
   size: string;
   qty: number;
-  type: "DISPATCH" | "RECEIVE" | "RETURN_GOOD" | "RETURN_DEFECTIVE" | "PICKING_DEFECT" | "PHYSICAL_AUDIT" | "ADJUSTMENT" | "BUNDLE_ASSEMBLE" | "BUNDLE_DISASSEMBLE" | "REPAIR_IN" | "REPAIR_OUT" | "FACTORY_SEND" | "FACTORY_RETURN";
+  type: "DISPATCH" | "RECEIVE" | "RETURN_GOOD" | "RETURN_DEFECTIVE" | "PICKING_DEFECT" | "PHYSICAL_AUDIT" | "ADJUSTMENT" | "MANUAL_ADJUSTMENT" | "INITIAL_STOCK" | "SKU_RENAME" | "BUNDLE_ASSEMBLE" | "BUNDLE_DISASSEMBLE" | "REPAIR_IN" | "REPAIR_OUT" | "FACTORY_SEND" | "FACTORY_RETURN";
   operator: string;
   notes: string;
   created_at: string;
@@ -96,4 +96,65 @@ export interface Employee {
   role: string;
   active: number;
   created_at?: string;
+}
+
+export interface ShopifyConfigPublic {
+  storeDomain: string;
+  authMode: "token" | "client_credentials";
+  hasAccessToken: boolean;
+  accessTokenMasked: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  clientSecretMasked: string;
+  locationId: string;
+  locationName: string;
+  apiVersion: string;
+  isConfigured: boolean;
+  source: "db" | "env" | "mixed" | "none";
+  lastSyncAt: string | null;
+}
+
+export interface ShopifyLocation {
+  id: string;
+  name: string;
+  isActive: boolean;
+}
+
+export interface ShopifyCompareRow {
+  sku: string;
+  model: string;
+  color: string;
+  size: string;
+  wmsQty: number;
+  shopifyQty: number | null;
+  diff: number | null;
+  status: "MATCH" | "NEEDS_SYNC" | "NOT_ON_SHOPIFY" | "NOT_TRACKED" | "DUPLICATE_ON_SHOPIFY";
+  shopifyProductTitle?: string;
+  shopifyVariantTitle?: string;
+  inventoryItemId?: string;
+  hasInventoryLevel?: boolean;
+}
+
+export interface ShopifyOnlyRow {
+  sku: string;
+  productTitle: string;
+  variantTitle: string;
+  shopifyQty: number | null;
+  tracked: boolean;
+}
+
+export interface ShopifySyncLog {
+  id: number;
+  sync_id: string;
+  operator: string;
+  mode: string;
+  total_wms_skus: number;
+  matched_count: number;
+  updated_count: number;
+  already_synced_count: number;
+  not_on_shopify_count: number;
+  failed_count: number;
+  details_json: string | null;
+  error_message: string | null;
+  created_at: string;
 }

@@ -26,6 +26,7 @@ import * as XLSX from "xlsx";
 import { Product } from "@/lib/types";
 import OperatorSelect from "@/components/OperatorSelect";
 import ExcelImportModal from "@/components/ExcelImportModal";
+import ShopifySyncModal from "@/components/ShopifySyncModal";
 
 
 export default function StockPage() {
@@ -39,6 +40,7 @@ export default function StockPage() {
   const [binInput, setBinInput] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [isExcelOpen, setIsExcelOpen] = useState(false);
+  const [isShopifyOpen, setIsShopifyOpen] = useState(false);
 
 
   // Manual Stock Adjustment Modal State
@@ -50,6 +52,15 @@ export default function StockPage() {
   const [adjustLoading, setAdjustLoading] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
 
+  // Edit SKU / Barcode Modal State
+  const [editSkuProduct, setEditSkuProduct] = useState<Product | null>(null);
+  const [editNewSku, setEditNewSku] = useState("");
+  const [editNewBarcode, setEditNewBarcode] = useState("");
+  const [editSkuReason, setEditSkuReason] = useState("");
+  const [editSkuOperator, setEditSkuOperator] = useState("");
+  const [editSkuLoading, setEditSkuLoading] = useState(false);
+  const [editSkuError, setEditSkuError] = useState<string | null>(null);
+
   // Add Product / Model / Color Modal State
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [addMode, setAddMode] = useState<"set" | "single">("set");
@@ -60,6 +71,13 @@ export default function StockPage() {
   const [newSizeSelect, setNewSizeSelect] = useState("21 INCH");
   const [newCustomSize, setNewCustomSize] = useState("");
   const [newSku, setNewSku] = useState("");
+  const [skuManuallyEdited, setSkuManuallyEdited] = useState(false);
+  const [setSkus, setSetSkus] = useState({
+    small: "",
+    medium: "",
+    large: "",
+    set: "",
+  });
   const [newBarcode, setNewBarcode] = useState("");
   const [newBinLocation, setNewBinLocation] = useState("UNASSIGNED");
   const [newGoodStock, setNewGoodStock] = useState(0);
@@ -153,6 +171,53 @@ export default function StockPage() {
     }
   };
 
+  const handleOpenEditSku = (p: Product) => {
+    setEditSkuProduct(p);
+    setEditNewSku(p.sku);
+    setEditNewBarcode(p.barcode || "");
+    setEditSkuReason("");
+    setEditSkuError(null);
+  };
+
+  const handleSaveEditSku = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editSkuProduct) return;
+
+    const cleanNewSku = editNewSku.trim().toUpperCase();
+    if (!cleanNewSku) {
+      setEditSkuError("يرجى إدخال كود الصنف الجديد (SKU)");
+      return;
+    }
+
+    try {
+      setEditSkuLoading(true);
+      setEditSkuError(null);
+      const res = await fetch("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "rename_sku",
+          oldSku: editSkuProduct.sku,
+          newSku: cleanNewSku,
+          newBarcode: editNewBarcode.trim(),
+          operator: editSkuOperator,
+          reason: editSkuReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+
+      setStatusMsg(data.message);
+      setEditSkuProduct(null);
+      setTimeout(() => setStatusMsg(null), 5000);
+      fetchProducts();
+    } catch (err: any) {
+      setEditSkuError(err.message || "حدث خطأ أثناء تعديل كود الصنف");
+    } finally {
+      setEditSkuLoading(false);
+    }
+  };
+
   const handleDeleteProduct = async (p: Product) => {
     if (!window.confirm(`هل أنت متأكد من حذف الصنف (${p.sku} - ${p.model} ${p.color}) نهائياً من النظام؟`)) {
       return;
@@ -195,8 +260,33 @@ export default function StockPage() {
     return newSizeSelect.trim().toUpperCase();
   };
 
-  const updateSuggestedSkuAndBarcode = (model: string, color: string, size: string) => {
+  const regenerateSetSkus = (
+    model: string,
+    color: string,
+    template: "21_25_29" | "20_24_28"
+  ) => {
+    const cleanMod =
+      model.trim().toUpperCase().replace(" SET", "").replace(/[^A-Za-z0-9]/g, "").slice(0, 3) || "MOD";
+    const cleanCol =
+      color.trim().toUpperCase().replace(/[^A-Za-z0-9]/g, "").slice(0, 3) || "COL";
+    const nums = template === "21_25_29" ? ["21", "25", "29"] : ["20", "24", "28"];
+
+    setSetSkus({
+      small: `${cleanMod}-${cleanCol}-${nums[0]}`,
+      medium: `${cleanMod}-${cleanCol}-${nums[1]}`,
+      large: `${cleanMod}-${cleanCol}-${nums[2]}`,
+      set: `${cleanMod}-${cleanCol}-SET`,
+    });
+  };
+
+  const updateSuggestedSkuAndBarcode = (
+    model: string,
+    color: string,
+    size: string,
+    force = false
+  ) => {
     if (!model || !color) return;
+    if (skuManuallyEdited && !force) return;
     const cleanMod = model.replace(" SET", "").replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "MOD";
     const cleanCol = color.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "COL";
 
@@ -217,19 +307,21 @@ export default function StockPage() {
     setIsAddOpen(true);
     setAddError(null);
     setAddMode("set");
-    setNewModelSelect(models[0] || "FLOW");
+    const initModel = models[0] || "FLOW";
+    const initColor = existingColors[0] || "BLACK";
+    setNewModelSelect(initModel);
     setNewCustomModel("");
-    setNewColorSelect(existingColors[0] || "BLACK");
+    setNewColorSelect(initColor);
     setNewCustomColor("");
     setNewSizeSelect("21 INCH");
     setNewCustomSize("");
     setNewBinLocation("UNASSIGNED");
     setNewGoodStock(0);
     setNewDefectiveStock(0);
+    setSkuManuallyEdited(false);
 
-    const initModel = models[0] || "FLOW";
-    const initColor = existingColors[0] || "BLACK";
-    updateSuggestedSkuAndBarcode(initModel, initColor, "21 INCH");
+    updateSuggestedSkuAndBarcode(initModel, initColor, "21 INCH", true);
+    regenerateSetSkus(initModel, initColor, setTemplate);
   };
 
   const handleSaveAddProduct = async (e: React.FormEvent) => {
@@ -254,12 +346,27 @@ export default function StockPage() {
 
       if (addMode === "set") {
         const sizes = setTemplate === "21_25_29" ? ["21 INCH", "25 INCH", "29 INCH"] : ["20 INCH", "24 INCH", "28 INCH"];
-        const modCode = effModel.replace(" SET", "").replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "MOD";
-        const colCode = effColor.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase() || "COL";
+        const enteredSetSkus = [
+          setSkus.small.trim().toUpperCase(),
+          setSkus.medium.trim().toUpperCase(),
+          setSkus.large.trim().toUpperCase(),
+          setSkus.set.trim().toUpperCase(),
+        ];
 
-        for (const s of sizes) {
-          const num = s.match(/\d+/)?.[0] || s;
-          const sku = `${modCode}-${colCode}-${num}`;
+        if (enteredSetSkus.some((s) => !s)) {
+          setAddError("يرجى إدخال كود (SKU) لجميع المقاسات الـ 4 في الطقم");
+          setAddLoading(false);
+          return;
+        }
+        if (new Set(enteredSetSkus).size !== 4) {
+          setAddError("يجب أن تكون أكواد الـ SKU الأربعة مختلفة وغير مكررة");
+          setAddLoading(false);
+          return;
+        }
+
+        for (let i = 0; i < sizes.length; i++) {
+          const s = sizes[i];
+          const sku = enteredSetSkus[i];
           payloadProducts.push({
             sku,
             model: effModel,
@@ -272,7 +379,7 @@ export default function StockPage() {
           });
         }
 
-        const setSku = `${modCode}-${colCode}-SET`;
+        const setSku = enteredSetSkus[3];
         payloadProducts.push({
           sku: setSku,
           model: effModel.endsWith("SET") ? effModel : `${effModel} SET`,
@@ -400,6 +507,15 @@ export default function StockPage() {
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             <span>تحديث</span>
+          </button>
+
+          <button
+            onClick={() => setIsShopifyOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black rounded-xl transition shadow-lg shadow-indigo-600/30 border border-indigo-400"
+            title="فحص ومطابقة رصيد المخزون مع متجر شوبيفاي الآن"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>مطابقة شوبيفاي</span>
           </button>
 
           <button
@@ -584,6 +700,14 @@ export default function StockPage() {
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">
                         <div className="flex items-center gap-1.5">
                           <span>{p.sku}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditSku(p)}
+                            className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition"
+                            title="تعديل كود الـ SKU أو الباركود"
+                          >
+                            <Edit className="w-3 h-3" />
+                          </button>
                           {isSet && (
                             <span className="px-1.5 py-0.5 rounded bg-purple-600 text-white text-[9px] font-black">
                               طقم SET
@@ -770,6 +894,7 @@ export default function StockPage() {
                     setNewModelSelect(val);
                     const effectiveM = val === "NEW" ? newCustomModel : val;
                     updateSuggestedSkuAndBarcode(effectiveM, getEffectiveColor(), newSizeSelect);
+                    regenerateSetSkus(effectiveM, getEffectiveColor(), setTemplate);
                   }}
                   className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
@@ -793,6 +918,7 @@ export default function StockPage() {
                         const val = e.target.value;
                         setNewCustomModel(val);
                         updateSuggestedSkuAndBarcode(val, getEffectiveColor(), newSizeSelect);
+                        regenerateSetSkus(val, getEffectiveColor(), setTemplate);
                       }}
                       className="w-full border-2 border-blue-400 rounded-xl px-3 py-2 text-xs font-bold text-blue-900 bg-blue-50/30 focus:outline-none"
                       required
@@ -813,6 +939,7 @@ export default function StockPage() {
                     setNewColorSelect(val);
                     const effectiveC = val === "NEW" ? newCustomColor : val;
                     updateSuggestedSkuAndBarcode(getEffectiveModel(), effectiveC, newSizeSelect);
+                    regenerateSetSkus(getEffectiveModel(), effectiveC, setTemplate);
                   }}
                   className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
@@ -836,6 +963,7 @@ export default function StockPage() {
                         const val = e.target.value;
                         setNewCustomColor(val);
                         updateSuggestedSkuAndBarcode(getEffectiveModel(), val, newSizeSelect);
+                        regenerateSetSkus(getEffectiveModel(), val, setTemplate);
                       }}
                       className="w-full border-2 border-blue-400 rounded-xl px-3 py-2 text-xs font-bold text-blue-900 bg-blue-50/30 focus:outline-none"
                       required
@@ -847,14 +975,17 @@ export default function StockPage() {
               {/* Full Set Mode Options */}
               {addMode === "set" ? (
                 <div className="space-y-4">
-                  <div className="p-3 bg-purple-50 border border-purple-200 rounded-2xl space-y-2">
+                  <div className="p-3 bg-purple-50 border border-purple-200 rounded-2xl space-y-3">
                     <label className="block text-xs font-black text-purple-950">
                       قالب مقاسات الطقم الكامل 📦
                     </label>
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <button
                         type="button"
-                        onClick={() => setSetTemplate("21_25_29")}
+                        onClick={() => {
+                          setSetTemplate("21_25_29");
+                          regenerateSetSkus(getEffectiveModel(), getEffectiveColor(), "21_25_29");
+                        }}
                         className={`p-2.5 rounded-xl border text-right font-bold transition ${
                           setTemplate === "21_25_29"
                             ? "bg-purple-600 text-white border-purple-600 shadow-sm"
@@ -867,7 +998,10 @@ export default function StockPage() {
 
                       <button
                         type="button"
-                        onClick={() => setSetTemplate("20_24_28")}
+                        onClick={() => {
+                          setSetTemplate("20_24_28");
+                          regenerateSetSkus(getEffectiveModel(), getEffectiveColor(), "20_24_28");
+                        }}
                         className={`p-2.5 rounded-xl border text-right font-bold transition ${
                           setTemplate === "20_24_28"
                             ? "bg-purple-600 text-white border-purple-600 shadow-sm"
@@ -879,22 +1013,80 @@ export default function StockPage() {
                       </button>
                     </div>
 
-                    <div className="pt-2 text-[11px] text-purple-900 leading-relaxed font-medium">
-                      ✨ <strong>معاينة:</strong> سيقوم النظام تلقائياً بإنشاء <strong>4 أصناف جديدة</strong> دفعة واحدة برصيد صفر:
-                      <ul className="list-disc list-inside mt-1 font-mono text-[10px] space-y-0.5 text-purple-950">
-                        <li>
-                          {getEffectiveModel() || "MOD"}-{getEffectiveColor() || "COL"}-{setTemplate === "21_25_29" ? "21" : "20"} (شنطة صغيرة)
-                        </li>
-                        <li>
-                          {getEffectiveModel() || "MOD"}-{getEffectiveColor() || "COL"}-{setTemplate === "21_25_29" ? "25" : "24"} (شنطة وسط)
-                        </li>
-                        <li>
-                          {getEffectiveModel() || "MOD"}-{getEffectiveColor() || "COL"}-{setTemplate === "21_25_29" ? "29" : "28"} (شنطة كبيرة)
-                        </li>
-                        <li>
-                          {getEffectiveModel() || "MOD"}-{getEffectiveColor() || "COL"}-SET (طقم كامل 3 قطع)
-                        </li>
-                      </ul>
+                    <div className="pt-2 border-t border-purple-200/70 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-black text-purple-950">
+                          أكواد الـ SKU للأصناف الـ 4 (قابلة للتعديل يدوياً قبل الإنشاء):
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            regenerateSetSkus(getEffectiveModel(), getEffectiveColor(), setTemplate)
+                          }
+                          className="text-[10px] font-bold text-purple-700 hover:underline"
+                        >
+                          توليد تلقائي
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-purple-900 mb-0.5">
+                            مقاس {setTemplate === "21_25_29" ? "21" : "20"} (صغيرة)
+                          </label>
+                          <input
+                            type="text"
+                            value={setSkus.small}
+                            onChange={(e) =>
+                              setSetSkus((prev) => ({ ...prev, small: e.target.value.toUpperCase() }))
+                            }
+                            className="w-full border border-purple-300 rounded-lg px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 bg-white uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-purple-900 mb-0.5">
+                            مقاس {setTemplate === "21_25_29" ? "25" : "24"} (وسط)
+                          </label>
+                          <input
+                            type="text"
+                            value={setSkus.medium}
+                            onChange={(e) =>
+                              setSetSkus((prev) => ({ ...prev, medium: e.target.value.toUpperCase() }))
+                            }
+                            className="w-full border border-purple-300 rounded-lg px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 bg-white uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-purple-900 mb-0.5">
+                            مقاس {setTemplate === "21_25_29" ? "29" : "28"} (كبيرة)
+                          </label>
+                          <input
+                            type="text"
+                            value={setSkus.large}
+                            onChange={(e) =>
+                              setSetSkus((prev) => ({ ...prev, large: e.target.value.toUpperCase() }))
+                            }
+                            className="w-full border border-purple-300 rounded-lg px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 bg-white uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-purple-900 mb-0.5">
+                            الطقم الكامل (SET)
+                          </label>
+                          <input
+                            type="text"
+                            value={setSkus.set}
+                            onChange={(e) =>
+                              setSetSkus((prev) => ({ ...prev, set: e.target.value.toUpperCase() }))
+                            }
+                            className="w-full border border-purple-300 rounded-lg px-2.5 py-1.5 font-mono text-xs font-bold text-slate-900 bg-white uppercase focus:outline-none focus:ring-2 focus:ring-purple-500"
+                            required
+                          />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -955,7 +1147,10 @@ export default function StockPage() {
                         <label className="text-xs font-bold text-slate-800">كود الصنف (SKU) *</label>
                         <button
                           type="button"
-                          onClick={() => updateSuggestedSkuAndBarcode(getEffectiveModel(), getEffectiveColor(), getEffectiveSize())}
+                          onClick={() => {
+                            setSkuManuallyEdited(false);
+                            updateSuggestedSkuAndBarcode(getEffectiveModel(), getEffectiveColor(), getEffectiveSize(), true);
+                          }}
                           className="text-[10px] text-blue-600 hover:underline"
                         >
                           توليد تلقائي
@@ -964,7 +1159,10 @@ export default function StockPage() {
                       <input
                         type="text"
                         value={newSku}
-                        onChange={(e) => setNewSku(e.target.value.toUpperCase())}
+                        onChange={(e) => {
+                          setSkuManuallyEdited(true);
+                          setNewSku(e.target.value.toUpperCase());
+                        }}
                         placeholder="FLW-BLK-28"
                         className="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase"
                         required
@@ -1182,6 +1380,121 @@ export default function StockPage() {
         </div>
       )}
 
+      {/* Edit SKU / Barcode Modal */}
+      {editSkuProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-200">
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Tag className="w-4 h-4 text-cyan-400" />
+                <h3 className="font-bold text-xs">تعديل كود الصنف (SKU) والباركود</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditSkuProduct(null)}
+                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditSku} className="p-5 space-y-4">
+              {editSkuError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{editSkuError}</span>
+                </div>
+              )}
+
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-xs">
+                <div className="text-[11px] text-slate-500">الكود الحالي (SKU):</div>
+                <div className="font-mono font-black text-slate-900 text-sm">{editSkuProduct.sku}</div>
+                <div className="text-slate-600 font-medium">
+                  {editSkuProduct.model} — {editSkuProduct.color} ({editSkuProduct.size})
+                </div>
+                <div className="text-[11px] text-slate-500 pt-1 flex gap-4">
+                  <span>السليم: <strong className="text-emerald-700">{editSkuProduct.good_stock}</strong></span>
+                  <span>التالف: <strong className="text-amber-700">{editSkuProduct.defective_stock}</strong></span>
+                </div>
+              </div>
+
+              <div className="p-3 bg-cyan-50 border border-cyan-200 text-cyan-900 rounded-xl text-[11px] font-medium leading-relaxed">
+                سيتم نقل جميع الحركات التاريخية وسجلات الصيانة والأرصدة تلقائياً إلى كود الـ SKU الجديد بدون فقدان أي بيانات.
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-800 mb-1">
+                  كود الصنف الجديد (New SKU) *
+                </label>
+                <input
+                  type="text"
+                  value={editNewSku}
+                  onChange={(e) => setEditNewSku(e.target.value.toUpperCase())}
+                  className="w-full border-2 border-blue-300 rounded-xl px-3 py-2 font-mono text-xs font-black text-slate-900 uppercase focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="ELT-TRQ-21"
+                  required
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-800">الباركود (Barcode)</label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditNewBarcode(`890${editNewSku.trim().toUpperCase().replace(/[^A-Za-z0-9]/g, "")}`)
+                    }
+                    className="text-[10px] font-bold text-blue-600 hover:underline"
+                  >
+                    توليد من الـ SKU الجديد
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={editNewBarcode}
+                  onChange={(e) => setEditNewBarcode(e.target.value)}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 font-mono text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">سبب التعديل (اختياري)</label>
+                <input
+                  type="text"
+                  value={editSkuReason}
+                  onChange={(e) => setEditSkuReason(e.target.value)}
+                  placeholder="مثال: مطابقة كود شوبيفاي"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <OperatorSelect
+                value={editSkuOperator}
+                onChange={setEditSkuOperator}
+                label="الموظف المسؤول عن التعديل *"
+              />
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditSkuProduct(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSkuLoading}
+                  className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-black shadow-md transition disabled:opacity-50"
+                >
+                  {editSkuLoading ? "جاري الحفظ..." : "حفظ كود الـ SKU الجديد"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Excel Import Modal */}
       <ExcelImportModal
         isOpen={isExcelOpen}
@@ -1191,6 +1504,16 @@ export default function StockPage() {
             `تم استيراد الجرد بنجاح! تم تحديث ${res.totalUpdated} صنف (إجمالي السليم: ${res.totalGood}، إجمالي التالف: ${res.totalDef})`
           );
           fetchProducts();
+        }}
+      />
+
+      {/* Shopify Daily Sync Modal */}
+      <ShopifySyncModal
+        isOpen={isShopifyOpen}
+        onClose={() => setIsShopifyOpen(false)}
+        onSyncComplete={(message) => {
+          setStatusMsg(message);
+          setTimeout(() => setStatusMsg(null), 6000);
         }}
       />
     </div>

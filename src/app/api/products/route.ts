@@ -195,7 +195,144 @@ export async function POST(request: Request) {
       });
     }
 
-    // 2. DELETE PRODUCT
+    // 2. RENAME SKU / EDIT BARCODE (Zero data loss across movements & repairs)
+    if (action === "rename_sku") {
+      const { oldSku, newSku, newBarcode, operator, reason } = body;
+      const cleanOldSku = String(oldSku || "").trim();
+      const cleanNewSku = String(newSku || "").trim().toUpperCase();
+
+      if (!cleanOldSku || !cleanNewSku) {
+        return NextResponse.json(
+          { success: false, error: "كود الصنف القديم والجديد مطلوبان" },
+          { status: 400 }
+        );
+      }
+
+      const product = db.prepare("SELECT * FROM products WHERE sku = ?").get(cleanOldSku) as any;
+      if (!product) {
+        return NextResponse.json({ success: false, error: "الصنف غير موجود" }, { status: 404 });
+      }
+
+      const finalBarcode =
+        newBarcode !== undefined && String(newBarcode).trim() !== ""
+          ? String(newBarcode).trim()
+          : product.barcode || "";
+
+      const skuChanged = cleanNewSku !== product.sku;
+      const barcodeChanged = finalBarcode !== (product.barcode || "");
+
+      if (!skuChanged && !barcodeChanged) {
+        return NextResponse.json(
+          { success: false, error: "لم يتم إجراء أي تغيير على كود الصنف أو الباركود" },
+          { status: 400 }
+        );
+      }
+
+      if (skuChanged) {
+        const duplicate = db
+          .prepare("SELECT sku FROM products WHERE UPPER(sku) = ?")
+          .get(cleanNewSku) as any;
+        if (duplicate) {
+          return NextResponse.json(
+            { success: false, error: `كود الصنف (${cleanNewSku}) مستخدم بالفعل لصنف آخر!` },
+            { status: 400 }
+          );
+        }
+      }
+
+      if (barcodeChanged && finalBarcode) {
+        const existingBc = db
+          .prepare("SELECT sku FROM products WHERE barcode = ? AND sku != ?")
+          .get(finalBarcode, product.sku) as any;
+        if (existingBc) {
+          return NextResponse.json(
+            { success: false, error: `الباركود (${finalBarcode}) مسجل بالفعل لصنف آخر (${existingBc.sku})!` },
+            { status: 400 }
+          );
+        }
+      }
+
+      const movCountRow = db
+        .prepare("SELECT COUNT(*) as count FROM movements WHERE sku = ?")
+        .get(product.sku) as any;
+      const repCountRow = db
+        .prepare("SELECT COUNT(*) as count FROM repairs WHERE sku = ?")
+        .get(product.sku) as any;
+      const movCount = Number(movCountRow?.count || 0);
+      const repCount = Number(repCountRow?.count || 0);
+
+      const op = String(operator || "").trim() || "مشرف المخزن";
+      const customReason = String(reason || "").trim();
+
+      const tx = db.transaction(() => {
+        if (skuChanged) {
+          db.prepare(`
+            INSERT INTO products (sku, model, color, size, barcode, good_stock, defective_stock, bin_location, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          `).run(
+            cleanNewSku,
+            product.model,
+            product.color,
+            product.size,
+            finalBarcode,
+            product.good_stock,
+            product.defective_stock,
+            product.bin_location || "UNASSIGNED",
+            product.created_at
+          );
+
+          db.prepare("UPDATE movements SET sku = ? WHERE sku = ?").run(cleanNewSku, product.sku);
+          db.prepare("UPDATE repairs SET sku = ? WHERE sku = ?").run(cleanNewSku, product.sku);
+          db.prepare("DELETE FROM products WHERE sku = ?").run(product.sku);
+        } else {
+          db.prepare(`
+            UPDATE products SET barcode = ?, updated_at = CURRENT_TIMESTAMP WHERE sku = ?
+          `).run(finalBarcode, product.sku);
+        }
+
+        const now = new Date();
+        const dateStr = now.toISOString().split("T")[0];
+        const timeStr = now.toTimeString().split(" ")[0];
+        const countRes = db.prepare("SELECT COUNT(*) as count FROM movements").get() as any;
+        const movId = "MOV-" + ("0000" + (countRes.count + 1)).slice(-4);
+
+        const parts: string[] = [];
+        if (skuChanged) parts.push(`تعديل SKU: (${product.sku} ← ${cleanNewSku})`);
+        if (barcodeChanged) parts.push(`تعديل الباركود: (${product.barcode || "—"} ← ${finalBarcode || "—"})`);
+        if (customReason) parts.push(customReason);
+
+        db.prepare(`
+          INSERT INTO movements (mov_id, date, time, ref_order, sku, model, color, size, qty, type, operator, notes)
+          VALUES (?, ?, ?, 'SKU-EDIT', ?, ?, ?, ?, 0, 'SKU_RENAME', ?, ?)
+        `).run(
+          movId,
+          dateStr,
+          timeStr,
+          cleanNewSku,
+          product.model,
+          product.color,
+          product.size,
+          op,
+          parts.join(" | ")
+        );
+      });
+
+      tx();
+
+      return NextResponse.json({
+        success: true,
+        message: skuChanged
+          ? `تم تعديل الكود (${product.sku} ← ${cleanNewSku}) ونقل ${movCount} حركة و${repCount} سجل صيانة بنجاح بدون فقدان أي بيانات`
+          : `تم تحديث الباركود للصنف (${cleanNewSku}) بنجاح`,
+        oldSku: product.sku,
+        newSku: cleanNewSku,
+        barcode: finalBarcode,
+        updatedMovements: movCount,
+        updatedRepairs: repCount,
+      });
+    }
+
+    // 3. DELETE PRODUCT
     if (action === "delete") {
       const { sku } = body;
       if (!sku) {

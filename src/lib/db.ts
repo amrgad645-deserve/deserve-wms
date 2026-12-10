@@ -32,6 +32,7 @@ function syncFromDiskIfNeeded() {
     if (stat.mtimeMs > lastDbMtime) {
       const buffer = fs.readFileSync(dbPath);
       sqlDb = new SQL.Database(buffer);
+      ensureSchema(sqlDb);
       lastDbMtime = stat.mtimeMs;
     }
   } catch (e) {}
@@ -51,104 +52,124 @@ function saveDb() {
 }
 
 
-// Ensure schema
-sqlDb.exec(`
-  CREATE TABLE IF NOT EXISTS products (
-    sku TEXT PRIMARY KEY,
-    model TEXT NOT NULL,
-    color TEXT NOT NULL,
-    size TEXT NOT NULL,
-    barcode TEXT,
-    good_stock INTEGER DEFAULT 0,
-    defective_stock INTEGER DEFAULT 0,
-    bin_location TEXT DEFAULT 'UNASSIGNED',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+// Ensure schema (strictly additive so existing data and restored backups are never overwritten)
+function ensureSchema(database: any) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS products (
+      sku TEXT PRIMARY KEY,
+      model TEXT NOT NULL,
+      color TEXT NOT NULL,
+      size TEXT NOT NULL,
+      barcode TEXT,
+      good_stock INTEGER DEFAULT 0,
+      defective_stock INTEGER DEFAULT 0,
+      bin_location TEXT DEFAULT 'UNASSIGNED',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
 
-  CREATE TABLE IF NOT EXISTS movements (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    mov_id TEXT NOT NULL,
-    date TEXT NOT NULL,
-    time TEXT NOT NULL,
-    ref_order TEXT,
-    sku TEXT NOT NULL,
-    model TEXT NOT NULL,
-    color TEXT NOT NULL,
-    size TEXT NOT NULL,
-    qty INTEGER NOT NULL,
-    type TEXT NOT NULL,
-    operator TEXT NOT NULL,
-    notes TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(sku) REFERENCES products(sku)
-  );
+    CREATE TABLE IF NOT EXISTS movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      mov_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      time TEXT NOT NULL,
+      ref_order TEXT,
+      sku TEXT NOT NULL,
+      model TEXT NOT NULL,
+      color TEXT NOT NULL,
+      size TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      operator TEXT NOT NULL,
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(sku) REFERENCES products(sku)
+    );
 
-  CREATE TABLE IF NOT EXISTS repairs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    repair_id TEXT NOT NULL,
-    sku TEXT NOT NULL,
-    model TEXT NOT NULL,
-    color TEXT NOT NULL,
-    size TEXT NOT NULL,
-    qty INTEGER NOT NULL,
-    defect_reason TEXT,
-    spare_parts TEXT,
-    status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
-    repair_type TEXT DEFAULT 'INTERNAL',
-    factory_name TEXT,
-    factory_ref TEXT,
-    sent_to_factory_at TEXT,
-    outcome TEXT,
-    operator TEXT NOT NULL,
-    started_at TEXT NOT NULL,
-    completed_at TEXT,
-    notes TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(sku) REFERENCES products(sku)
-  );
+    CREATE TABLE IF NOT EXISTS repairs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      repair_id TEXT NOT NULL,
+      sku TEXT NOT NULL,
+      model TEXT NOT NULL,
+      color TEXT NOT NULL,
+      size TEXT NOT NULL,
+      qty INTEGER NOT NULL,
+      defect_reason TEXT,
+      spare_parts TEXT,
+      status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
+      repair_type TEXT DEFAULT 'INTERNAL',
+      factory_name TEXT,
+      factory_ref TEXT,
+      sent_to_factory_at TEXT,
+      outcome TEXT,
+      operator TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(sku) REFERENCES products(sku)
+    );
 
-  CREATE TABLE IF NOT EXISTS manifests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    manifest_id TEXT NOT NULL,
-    courier TEXT NOT NULL,
-    driver_name TEXT,
-    driver_phone TEXT,
-    car_number TEXT,
-    orders_json TEXT NOT NULL,
-    total_orders INTEGER NOT NULL,
-    operator TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
+    CREATE TABLE IF NOT EXISTS manifests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      manifest_id TEXT NOT NULL,
+      courier TEXT NOT NULL,
+      driver_name TEXT,
+      driver_phone TEXT,
+      car_number TEXT,
+      orders_json TEXT NOT NULL,
+      total_orders INTEGER NOT NULL,
+      operator TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
 
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
 
-  CREATE TABLE IF NOT EXISTS employees (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    role TEXT DEFAULT 'أمين مخزن',
-    active INTEGER DEFAULT 1,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-`);
+    CREATE TABLE IF NOT EXISTS employees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      role TEXT DEFAULT 'أمين مخزن',
+      active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
 
-try {
-  sqlDb.exec("ALTER TABLE products ADD COLUMN bin_location TEXT DEFAULT 'UNASSIGNED'");
-} catch (e) {}
+    CREATE TABLE IF NOT EXISTS shopify_sync_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sync_id TEXT NOT NULL,
+      operator TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      total_wms_skus INTEGER DEFAULT 0,
+      matched_count INTEGER DEFAULT 0,
+      updated_count INTEGER DEFAULT 0,
+      already_synced_count INTEGER DEFAULT 0,
+      not_on_shopify_count INTEGER DEFAULT 0,
+      failed_count INTEGER DEFAULT 0,
+      details_json TEXT,
+      error_message TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
 
-const addRepairCol = (name: string, def: string) => {
   try {
-    sqlDb.exec(`ALTER TABLE repairs ADD COLUMN ${name} ${def}`);
+    database.exec("ALTER TABLE products ADD COLUMN bin_location TEXT DEFAULT 'UNASSIGNED'");
   } catch (e) {}
-};
-addRepairCol("repair_type", "TEXT DEFAULT 'INTERNAL'");
-addRepairCol("factory_name", "TEXT");
-addRepairCol("factory_ref", "TEXT");
-addRepairCol("sent_to_factory_at", "TEXT");
-addRepairCol("outcome", "TEXT");
+
+  const addRepairCol = (name: string, def: string) => {
+    try {
+      database.exec(`ALTER TABLE repairs ADD COLUMN ${name} ${def}`);
+    } catch (e) {}
+  };
+  addRepairCol("repair_type", "TEXT DEFAULT 'INTERNAL'");
+  addRepairCol("factory_name", "TEXT");
+  addRepairCol("factory_ref", "TEXT");
+  addRepairCol("sent_to_factory_at", "TEXT");
+  addRepairCol("outcome", "TEXT");
+}
+
+ensureSchema(sqlDb);
 
 // Check seed
 const checkRes = sqlDb.exec("SELECT COUNT(*) as count FROM products");
@@ -257,9 +278,8 @@ export function reloadDb() {
   if (fs.existsSync(dbPath)) {
     const buffer = fs.readFileSync(dbPath);
     sqlDb = new SQL.Database(buffer);
-    try {
-      lastDbMtime = fs.statSync(dbPath).mtimeMs;
-    } catch (e) {}
+    ensureSchema(sqlDb);
+    saveDb();
   }
 }
 
